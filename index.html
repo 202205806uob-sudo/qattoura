@@ -343,14 +343,20 @@ function tone(fs,dur,type,gap,vol){if(muted)return;try{AC=AC||new(window.AudioCo
  fs.forEach((f,i)=>{const o=AC.createOscillator(),g=AC.createGain(),t=t0+i*gap;o.type=type;o.frequency.value=f;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.02);g.gain.exponentialRampToValueAtTime(.001,t+dur+.25);o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+dur+.3)})}catch(e){}}
 const sOk=()=>tone([523,659,784,1047],.14,'triangle',.11,.2),sNo=()=>tone([392,349],.16,'sine',.17,.13),sTap=()=>tone([700],.04,'sine',0,.07),sWin=()=>tone([523,659,784,659,784,1047,1319],.16,'triangle',.12,.2);
 
-/* ---------- storage (Google Sheet through Apps Script) ---------- */
-const GS=!!(window.google&&google.script&&google.script.run);
-const canSave=GS;let busy=false,again=false;
-const call=(fn,...a)=>new Promise((res,rej)=>google.script.run.withSuccessHandler(res).withFailureHandler(rej)[fn](...a));
-function saveNote(){const n=$('#saveNote');if(!canSave){n.hidden=false;n.textContent='ملاحظة للمعلمة: هذه النسخة لا تحفظ النتائج. افتحي اللعبة من رابط Google Apps Script الخاص بك.'}}
-async function save(){if(!canSave||!S.sid)return;if(busy){again=true;return}busy=true;
- try{await call('saveSession',{sid:S.sid,name:S.name,startedAt:S.startedAt,points:S.points,stages:JSON.parse(JSON.stringify(S.stages))})}catch(e){}
- busy=false;if(again){again=false;save()}}
+/* ---------- results: sent to the teacher's Google Form, collected in her Google Sheet ---------- */
+const FORM='https://docs.google.com/forms/d/e/1FAIpQLScIPW0nD_0w9uI-dmvHhjYRfvK-eHTtqUMTSqYevpXfGTCKIg/formResponse';
+const SHEET='https://docs.google.com/spreadsheets/d/1xgXFK70A_9Pl9w5A0Bohz9J3f5HMkneNvJLX1pLXb14/edit';
+const FE={name:'entry.1682106989',stage:'entry.1075344520',correct:'entry.171651767',wrong:'entry.1252302082',score:'entry.532177298',status:'entry.1641942211',sid:'entry.2131452406'};
+function report(stage,correct,wrong,score,status,beacon){
+ const b=new URLSearchParams();const v={name:S.name,stage,correct,wrong,score,status,sid:S.sid};
+ for(const k in FE)b.append(FE[k],String(v[k]??''));
+ try{if(beacon&&navigator.sendBeacon&&navigator.sendBeacon(FORM,b))return}catch(e){}
+ try{fetch(FORM,{method:'POST',mode:'no-cors',body:b,keepalive:true}).catch(()=>{})}catch(e){}}
+function leaveStage(beacon){if(!cur||cur.solved||cur.left)return;cur.left=true;const st=S.stages['s'+cur.id];
+ report(STAGES[cur.id-1].name,0,st?st.wrong:0,'—','لم يُكمل المرحلة',beacon)}
+window.addEventListener('pagehide',()=>leaveStage(true));
+function saveNote(){}
+function save(){}
 
 /* ---------- state & navigation ---------- */
 const S={name:'',sid:'',startedAt:0,points:0,stages:{}};
@@ -365,9 +371,9 @@ $('#nameForm').addEventListener('submit',e=>{e.preventDefault();const v=$('#name
  if(v.length<2){$('#nameErr').textContent='اكتب اسمك أولاً يا بطل ✏️';sNo();$('#nameIn').focus();return}
  $('#nameErr').textContent='';sTap();
  Object.assign(S,{name:v,sid:Date.now().toString(36)+Math.random().toString(36).slice(2,7),startedAt:Date.now(),points:0,stages:{}});
- $('#who').textContent='👤 '+v;$('#pts').textContent='0';save();renderStations();show('stations')});
+ $('#who').textContent='👤 '+v;$('#pts').textContent='0';report('—','','','','سجّل اسمه وبدأ اللعب');renderStations();show('stations')});
 $('#snd').onclick=()=>{muted=!muted;$('#snd').textContent=muted?'🔇':'🔊'};
-$('#toSt').onclick=()=>{sTap();renderStations();show('stations')};
+$('#toSt').onclick=()=>{sTap();leaveStage(false);renderStations();show('stations')};
 
 function renderStations(){
  const all=STAGES.every(s=>S.stages['s'+s.id]?.done);
@@ -383,7 +389,7 @@ function renderStations(){
 /* ---------- play ---------- */
 function coach(m,html){$('#cQat').innerHTML=qat(m);$('#cMsg').innerHTML=html}
 function startStage(id){
- const s=STAGES[id-1];cur={id,solved:false,tries:0};
+ leaveStage(false);const s=STAGES[id-1];cur={id,solved:false,tries:0};
  S.stages['s'+id]={correct:0,wrong:0,points:0,stars:0,done:false,at:Date.now()};save();
  $('#play').className='scr on '+s.cls;$('#pTag').textContent=s.emo+' '+s.name;$('#nextBtn').hidden=true;
  show('play');$('#play').classList.add(s.cls);
@@ -439,7 +445,7 @@ function checkOrder(){if(cur.solved)return;
 function result(ok,hint){
  const st=S.stages['s'+cur.id];
  if(ok){cur.solved=true;const w=Math.min(st.wrong,2);Object.assign(st,{correct:1,points:[10,7,5][w],stars:[3,2,1][w],done:true,at:Date.now()});
-  setPts();sOk();burst();coach('clap',`<b>${pick(CHEERS)}</b> ⭐ +${st.points} نقاط`);$('#nextBtn').hidden=false;$('#nextBtn').focus({preventScroll:true})}
+  setPts();sOk();burst();report(STAGES[cur.id-1].name,1,st.wrong,st.points+' / 10 ('+st.stars+' نجوم)','أكمل المرحلة');if(STAGES.every(x=>S.stages['s'+x.id]?.done))report('المراحل الثلاث',3,Object.values(S.stages).reduce((a,x)=>a+(x.wrong||0),0),S.points+' / 30','أكمل اللعبة كاملة 🎉');coach('clap',`<b>${pick(CHEERS)}</b> ⭐ +${st.points} نقاط`);$('#nextBtn').hidden=false;$('#nextBtn').focus({preventScroll:true})}
  else{cur.tries++;st.wrong++;sNo();coach('encourage',`لا بأس، حاول مرة أخرى! 💪<small>${hint}</small>`)}
  save()}
 function burst(){const b=$('#burst');b.innerHTML=Array.from({length:16},(_,i)=>{const a=i/16*Math.PI*2,r=140+Math.random()*160;
@@ -461,70 +467,14 @@ function showDone(){
 }
 
 /* ---------- teacher panel ---------- */
-const T={ok:false,code:'',rows:[],url:'',tab:'students',filter:'all',q:'',sel:null};
 const TB=()=>$('#tBox');
-const back='<div class="row"><button class="btn soft" id="tBack">← العودة إلى اللعبة</button></div>';
-function bindBack(){$('#tBack').onclick=()=>{show(S.name?'stations':'home');if(S.name)renderStations()}}
-function tMsg(t){TB().innerHTML=`<h2>🔒 لوحة المعلمة</h2><p class="tmsg">${t}</p>${back}`;bindBack()}
-$('#teachBtn').onclick=openTeacher;
-function openTeacher(){show('teacher');if(T.ok)return loadRes();
- if(!canSave)return tMsg('لوحة المعلمة تعمل عند فتح اللعبة من رابط Google Apps Script المرتبط بجدول النتائج.');
- loginForm('')}
-function loginForm(err){TB().innerHTML=`<h2>🔒 لوحة المعلمة</h2><form class="row" id="tf"><input class="tin" id="p1" type="password" placeholder="رمز الدخول" autocomplete="current-password"><button class="btn" style="min-height:52px;font-size:20px">دخول</button></form><p class="err" id="te">${err}</p>${back}`;
- bindBack();$('#p1').focus();$('#tf').onsubmit=e=>{e.preventDefault();T.code=$('#p1').value;loadRes()}}
-async function loadRes(){
- TB().innerHTML='<h2>📋 نتائج التلاميذ</h2><p class="muted">جارٍ تحميل النتائج…</p>';
- let r;try{r=await call('getResults',T.code)}catch(e){return tMsg('تعذّر الاتصال بجدول النتائج. تأكدي من الاتصال بالإنترنت ثم حاولي مرة أخرى.')}
- if(!r||!r.ok){T.ok=false;return loginForm('الرمز غير صحيح.')}
- T.ok=true;T.url=/^https:\/\//.test(r.url||'')?r.url:'';
- T.rows=(r.rows||[]).filter(x=>x&&x.name).sort((a,b)=>(b.startedAt||0)-(a.startedAt||0));renderDash()}
-const fmt=ms=>ms?new Date(ms).toLocaleString('ar-BH',{dateStyle:'medium',timeStyle:'short'}):'—';
-const doneCount=r=>STAGES.filter(s=>r.stages?.['s'+s.id]?.done).length;
-function stageRows(r,withEmpty){return STAGES.map(s=>({r,s,v:r.stages?.['s'+s.id]})).filter(x=>withEmpty||x.v)}
-function stStatus(v){return !v?'<span class="pill z">لم يشارك</span>':v.done?'<span class="pill y">أكمل المرحلة</span>':'<span class="pill x">لم يُكمل</span>'}
-function renderDash(){
- const R=T.rows,full=R.filter(r=>doneCount(r)===3).length;
- const q=T.q.trim(),list=R.filter(r=>(!q||String(r.name).includes(q))&&(T.filter==='all'||(T.filter==='done'?doneCount(r)===3:doneCount(r)<3)));
- let body='';
- if(T.sel){const r=T.sel;
-  body=`<div class="row"><button class="btn soft" id="selBack">→ كل التلاميذ</button><h3 style="font-size:26px">نتائج: ${esc(r.name)}</h3></div>
-  <p class="muted" style="margin:0">بدأ اللعب: ${fmt(r.startedAt)} · المراحل المكتملة ${doneCount(r)} من 3 · مجموع النقاط ${Number(r.points)||0} من 30</p>${stageTable(stageRows(r,true))}`}
- else if(!R.length)body=`<p class="tmsg">لا توجد نتائج بعد. ستظهر أسماء التلاميذ هنا تلقائياً بعد أن يكتبوا أسماءهم ويبدؤوا اللعب.</p>`;
- else if(T.tab==='students')body=`<div class="scroll"><table class="stack"><thead><tr><th>اسم التلميذ</th><th>المراحل التي شارك فيها</th><th>المكتملة</th><th>الصحيحة</th><th>الخاطئة</th><th>النتيجة</th><th>الحالة</th><th>تاريخ ووقت المشاركة</th></tr></thead><tbody>${list.map(r=>{const ss=stageRows(r,false);
-  return `<tr><td><button class="lnk" data-k="${R.indexOf(r)}">${esc(r.name)}</button></td><td>${ss.length?ss.map(x=>esc(x.s.name)+(x.v.done?' ✓':' (لم تكتمل)')).join('<br>'):'<span class="muted">لم يبدأ أي مرحلة</span>'}</td>
-  <td class="n">${doneCount(r)} / 3</td><td class="n">${ss.reduce((a,x)=>a+(Number(x.v.correct)||0),0)}</td><td class="n">${ss.reduce((a,x)=>a+(Number(x.v.wrong)||0),0)}</td><td class="n">${Number(r.points)||0} / 30</td>
-  <td>${doneCount(r)===3?'<span class="pill y">أكمل اللعبة</span>':'<span class="pill x">لم يُكمل اللعبة</span>'}</td><td>${fmt(r.startedAt)}</td></tr>`}).join('')}</tbody></table></div>`;
- else body=stageTable(list.flatMap(r=>stageRows(r,false)));
- TB().innerHTML=`<div class="row" style="justify-content:space-between"><h2>📋 نتائج التلاميذ</h2><div class="row"><button class="btn soft" id="tRef">↻ تحديث</button><button class="btn soft" id="tBack">← العودة إلى اللعبة</button></div></div>
- <div class="kpis"><div class="kpi"><b>${R.length}</b>تلميذ شارك</div><div class="kpi"><b>${full}</b>أكمل المراحل الثلاث</div><div class="kpi"><b>${R.length-full}</b>لم يُكمل اللعبة</div><div class="kpi"><b>${R.length?Math.round(R.reduce((a,r)=>a+(Number(r.points)||0),0)/R.length):0}</b>متوسط النقاط من 30</div></div>
- ${T.sel?'':`<div class="row"><div class="tabs"><button class="tab ${T.tab==='students'?'on':''}" data-t="students">حسب التلميذ</button><button class="tab ${T.tab==='stages'?'on':''}" data-t="stages">حسب المرحلة</button></div>
- <input class="tin" id="tq" placeholder="ابحثي عن اسم…" value="${esc(T.q)}" style="flex:1 1 200px"><select class="tin" id="tf2"><option value="all">كل التلاميذ</option><option value="done">أكملوا اللعبة</option><option value="not">لم يُكملوا اللعبة</option></select></div>`}
- ${body}
- <div class="row">${T.url?`<a class="btn green" href="${esc(T.url)}" target="_blank" rel="noopener" style="font-size:20px;min-height:52px;text-decoration:none;display:inline-flex;align-items:center">📊 فتح جدول Google</a>`:''}<button class="btn soft" id="tCsv">⬇ تنزيل CSV</button><button class="btn soft" id="tCopy">نسخ الجدول</button><span class="muted sm" id="tInfo"></span><span style="flex:1"></span><button class="btn soft" id="tClr">مسح كل النتائج</button><button class="btn soft" id="tOut">خروج</button></div>
- <div id="tExtra"></div>`;
- bindBack();$('#tRef').onclick=loadRes;$('#tOut').onclick=()=>{T.ok=false;T.code='';T.sel=null;show('home')};
- if($('#tf2')){$('#tf2').value=T.filter;$('#tf2').onchange=e=>{T.filter=e.target.value;renderDash()};
-  $('#tq').oninput=e=>{T.q=e.target.value;clearTimeout(T.tm);T.tm=setTimeout(()=>{renderDash();const i=$('#tq');i.focus();i.setSelectionRange(i.value.length,i.value.length)},350)}}
- document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{T.tab=b.dataset.t;renderDash()});
- document.querySelectorAll('.lnk[data-k]').forEach(b=>b.onclick=()=>{T.sel=R[+b.dataset.k];renderDash()});
- if($('#selBack'))$('#selBack').onclick=()=>{T.sel=null;renderDash()};
- $('#tCsv').onclick=exportCsv;$('#tCopy').onclick=copyTsv;$('#tClr').onclick=confirmClear}
-function stageTable(rows){
- if(!rows.length)return '<p class="tmsg">لا توجد نتائج تطابق البحث.</p>';
- return `<div class="scroll"><table class="stack"><thead><tr><th>اسم التلميذ</th><th>المرحلة</th><th>الإجابات الصحيحة</th><th>الإجابات الخاطئة</th><th>النتيجة</th><th>النجوم</th><th>الحالة</th><th>تاريخ ووقت المشاركة</th></tr></thead><tbody>
- ${rows.map(({r,s,v})=>`<tr><td>${esc(r.name)}</td><td>${s.emo} ${esc(s.name)}</td><td class="n">${v?Number(v.correct)||0:'—'}</td><td class="n">${v?Number(v.wrong)||0:'—'}</td><td class="n">${v?(Number(v.points)||0)+' / 10':'—'}</td><td class="n">${v&&v.done?'⭐'.repeat(Number(v.stars)||0):'—'}</td><td>${stStatus(v)}</td><td>${v?fmt(v.at):'—'}</td></tr>`).join('')}</tbody></table></div>`}
-function table2d(){const H=['اسم التلميذ','المرحلة','الإجابات الصحيحة','الإجابات الخاطئة','النتيجة من 10','النجوم','حالة المرحلة','المراحل المكتملة من 3','أكمل اللعبة','تاريخ ووقت المشاركة'];
- const out=[H];T.rows.forEach(r=>{const ss=stageRows(r,false),dc=doneCount(r);
-  if(!ss.length)out.push([r.name,'لم يبدأ أي مرحلة','','','','','',dc,'لا',fmt(r.startedAt)]);
-  ss.forEach(({s,v})=>out.push([r.name,s.name,Number(v.correct)||0,Number(v.wrong)||0,Number(v.points)||0,Number(v.stars)||0,v.done?'أكمل المرحلة':'لم يُكمل',dc,dc===3?'نعم':'لا',fmt(v.at)]))});return out}
-function exportCsv(){const csv='﻿'+table2d().map(r=>r.map(c=>{let s=String(c);if(/^[=+\-@]/.test(s))s="'"+s;return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(',')).join('\r\n');
- try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='qattoura-results.csv';document.body.appendChild(a);a.click();a.remove()}catch(e){}
- $('#tInfo').textContent='إذا لم يبدأ التنزيل: افتحي جدول Google ← ملف ← تنزيل ← Microsoft Excel.'}
-async function copyTsv(){const t=table2d().map(r=>r.map(c=>String(c).replace(/\s+/g,' ')).join('\t')).join('\n');
- try{await navigator.clipboard.writeText(t);$('#tInfo').textContent='تم النسخ ✓ الصقيه في Excel.'}catch(e){$('#tInfo').textContent='تعذّر النسخ هنا. افتحي جدول Google بدلاً من ذلك.'}}
-function confirmClear(){$('#tExtra').innerHTML=`<p class="tmsg">هل تريدين حذف نتائج جميع التلاميذ نهائياً؟ لا يمكن التراجع عن ذلك.</p><div class="row"><button class="btn danger" id="cY" style="font-size:20px;min-height:52px">نعم، احذفي الكل</button><button class="btn soft" id="cN">إلغاء</button></div>`;
- $('#cN').onclick=()=>{$('#tExtra').innerHTML=''};
- $('#cY').onclick=async()=>{$('#cY').disabled=true;try{await call('clearResults',T.code);T.sel=null;loadRes()}catch(e){$('#tExtra').innerHTML='<p class="tmsg">تعذّر حذف النتائج.</p>'}}}
+$('#teachBtn').onclick=()=>{show('teacher');
+ TB().innerHTML=`<h2>🔒 لوحة المعلمة</h2>
+ <p class="tmsg">تُرسل نتائج كل تلميذ تلقائياً إلى جدول Google الخاص بالمعلمة، من أي جهاز يلعب منه التلميذ. الجدول يفتح لحساب المعلمة فقط.</p>
+ <div class="row"><a class="btn green" href="${SHEET}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">📊 فتح جدول النتائج</a></div>
+ <p class="muted" style="margin:0">في الجدول: اسم التلميذ، المرحلة، الإجابات الصحيحة والخاطئة، النتيجة، الحالة، وتاريخ ووقت المشاركة. للتنزيل: ملف ← تنزيل ← Microsoft Excel.</p>
+ <div class="row"><button class="btn soft" id="tBack">← العودة إلى اللعبة</button></div>`;
+ $('#tBack').onclick=()=>{show(S.name?'stations':'home');if(S.name)renderStations()}};
 }
 </script>
 </body>
