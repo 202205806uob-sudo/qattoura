@@ -467,14 +467,77 @@ function showDone(){
 }
 
 /* ---------- teacher panel ---------- */
+const T={ok:false,code:'',rows:[],url:'',tab:'students',filter:'all',q:'',sel:null};
 const TB=()=>$('#tBox');
-$('#teachBtn').onclick=()=>{show('teacher');
- TB().innerHTML=`<h2>🔒 لوحة المعلمة</h2>
- <p class="tmsg">تُرسل نتائج كل تلميذ تلقائياً إلى جدول Google الخاص بالمعلمة، من أي جهاز يلعب منه التلميذ. الجدول يفتح لحساب المعلمة فقط.</p>
- <div class="row"><a class="btn green" href="${SHEET}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">📊 فتح جدول النتائج</a></div>
- <p class="muted" style="margin:0">في الجدول: اسم التلميذ، المرحلة، الإجابات الصحيحة والخاطئة، النتيجة، الحالة، وتاريخ ووقت المشاركة. للتنزيل: ملف ← تنزيل ← Microsoft Excel.</p>
- <div class="row"><button class="btn soft" id="tBack">← العودة إلى اللعبة</button></div>`;
- $('#tBack').onclick=()=>{show(S.name?'stations':'home');if(S.name)renderStations()}};
+const back='<div class="row"><button class="btn soft" id="tBack">← العودة إلى اللعبة</button></div>';
+function bindBack(){$('#tBack').onclick=()=>{show(S.name?'stations':'home');if(S.name)renderStations()}}
+function tMsg(t){TB().innerHTML=`<h2>🔒 لوحة المعلمة</h2><p class="tmsg">${t}</p>${back}`;bindBack()}
+$('#teachBtn').onclick=openTeacher;
+const GVIZ='https://docs.google.com/spreadsheets/d/1xgXFK70A_9Pl9w5A0Bohz9J3f5HMkneNvJLX1pLXb14/gviz/tq?tqx=out:json&gid=264716243&headers=1';
+const CODE_H='6676adfc';
+function hashPw(p){let a=2166136261;for(const ch of 'qattoura|'+p){a=Math.imul(a^ch.codePointAt(0),16777619)>>>0}return a.toString(16)}
+function openTeacher(){show('teacher');if(T.ok)return loadRes();loginForm('')}
+function loginForm(err){TB().innerHTML=`<h2>🔒 لوحة المعلمة</h2><form class="row" id="tf"><input class="tin" id="p1" type="password" placeholder="رمز الدخول" autocomplete="current-password"><button class="btn" style="min-height:52px;font-size:20px">دخول</button></form><p class="err" id="te">${err}</p>${back}`;
+ bindBack();$('#p1').focus();$('#tf').onsubmit=e=>{e.preventDefault();if(hashPw($('#p1').value.trim())===CODE_H){T.ok=true;loadRes()}else{$('#te').textContent='الرمز غير صحيح.';$('#p1').select()}}}
+function toRows(tbl){const byId={};
+ for(const row of (tbl.rows||[])){const c=(row.c||[]).map(x=>x?x.v:null);
+  const m=/Date\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)/.exec(String(c[0]||''));const ts=m?new Date(+m[1],+m[2],+m[3],+m[4],+m[5],+m[6]).getTime():0;
+  const name=String(c[1]||'').trim();if(!name)continue;const id=String(c[7]||name);
+  const r=byId[id]||(byId[id]={name,startedAt:ts,stages:{},points:0});if(ts&&(!r.startedAt||ts<r.startedAt))r.startedAt=ts;
+  const s=STAGES.find(x=>x.name===c[2]);if(!s)continue;const k='s'+s.id,status=String(c[6]||''),old=r.stages[k];
+  if(status.indexOf('أكمل المرحلة')===0){const sc=String(c[5]||'');r.stages[k]={correct:Number(c[3])||1,wrong:Number(c[4])||0,points:+(/^(\d+)/.exec(sc)||[0,0])[1],stars:+(/\((\d)/.exec(sc)||[0,0])[1],done:true,at:ts}}
+  else if(!old||!old.done)r.stages[k]={correct:0,wrong:Number(c[4])||0,points:0,stars:0,done:false,at:ts}}
+ return Object.values(byId).map(r=>(r.points=Object.values(r.stages).reduce((a,x)=>a+(x.done?x.points:0),0),r))}
+async function loadRes(){
+ if(!T.rows.length)TB().innerHTML='<h2>📋 نتائج التلاميذ</h2><p class="muted">جارٍ تحميل النتائج…</p>';
+ try{const t=await fetch(GVIZ+'&t='+Date.now(),{credentials:'omit',cache:'no-store'}).then(r=>r.text());
+  const j=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));if(j.status!=='ok')throw 0;
+  T.rows=toRows(j.table).sort((a,b)=>(b.startedAt||0)-(a.startedAt||0));T.url=SHEET;renderDash()}
+ catch(e){tMsg('تعذّر تحميل النتائج. تأكدي من الاتصال بالإنترنت ثم اضغطي «لوحة المعلمة» مرة أخرى.')}}
+const fmt=ms=>ms?new Date(ms).toLocaleString('ar-BH',{dateStyle:'medium',timeStyle:'short'}):'—';
+const doneCount=r=>STAGES.filter(s=>r.stages?.['s'+s.id]?.done).length;
+function stageRows(r,withEmpty){return STAGES.map(s=>({r,s,v:r.stages?.['s'+s.id]})).filter(x=>withEmpty||x.v)}
+function stStatus(v){return !v?'<span class="pill z">لم يشارك</span>':v.done?'<span class="pill y">أكمل المرحلة</span>':'<span class="pill x">لم يُكمل</span>'}
+function renderDash(){
+ const R=T.rows,full=R.filter(r=>doneCount(r)===3).length;
+ const q=T.q.trim(),list=R.filter(r=>(!q||String(r.name).includes(q))&&(T.filter==='all'||(T.filter==='done'?doneCount(r)===3:doneCount(r)<3)));
+ let body='';
+ if(T.sel){const r=T.sel;
+  body=`<div class="row"><button class="btn soft" id="selBack">→ كل التلاميذ</button><h3 style="font-size:26px">نتائج: ${esc(r.name)}</h3></div>
+  <p class="muted" style="margin:0">بدأ اللعب: ${fmt(r.startedAt)} · المراحل المكتملة ${doneCount(r)} من 3 · مجموع النقاط ${Number(r.points)||0} من 30</p>${stageTable(stageRows(r,true))}`}
+ else if(!R.length)body=`<p class="tmsg">لا توجد نتائج بعد. ستظهر أسماء التلاميذ هنا تلقائياً بعد أن يكتبوا أسماءهم ويبدؤوا اللعب.</p>`;
+ else if(T.tab==='students')body=`<div class="scroll"><table class="stack"><thead><tr><th>اسم التلميذ</th><th>المراحل التي شارك فيها</th><th>المكتملة</th><th>الصحيحة</th><th>الخاطئة</th><th>النتيجة</th><th>الحالة</th><th>تاريخ ووقت المشاركة</th></tr></thead><tbody>${list.map(r=>{const ss=stageRows(r,false);
+  return `<tr><td><button class="lnk" data-k="${R.indexOf(r)}">${esc(r.name)}</button></td><td>${ss.length?ss.map(x=>esc(x.s.name)+(x.v.done?' ✓':' (لم تكتمل)')).join('<br>'):'<span class="muted">لم يبدأ أي مرحلة</span>'}</td>
+  <td class="n">${doneCount(r)} / 3</td><td class="n">${ss.reduce((a,x)=>a+(Number(x.v.correct)||0),0)}</td><td class="n">${ss.reduce((a,x)=>a+(Number(x.v.wrong)||0),0)}</td><td class="n">${Number(r.points)||0} / 30</td>
+  <td>${doneCount(r)===3?'<span class="pill y">أكمل اللعبة</span>':'<span class="pill x">لم يُكمل اللعبة</span>'}</td><td>${fmt(r.startedAt)}</td></tr>`}).join('')}</tbody></table></div>`;
+ else body=stageTable(list.flatMap(r=>stageRows(r,false)));
+ TB().innerHTML=`<div class="row" style="justify-content:space-between"><h2>📋 نتائج التلاميذ</h2><div class="row"><button class="btn soft" id="tRef">↻ تحديث</button><button class="btn soft" id="tBack">← العودة إلى اللعبة</button></div></div>
+ <div class="kpis"><div class="kpi"><b>${R.length}</b>تلميذ شارك</div><div class="kpi"><b>${full}</b>أكمل المراحل الثلاث</div><div class="kpi"><b>${R.length-full}</b>لم يُكمل اللعبة</div><div class="kpi"><b>${R.length?Math.round(R.reduce((a,r)=>a+(Number(r.points)||0),0)/R.length):0}</b>متوسط النقاط من 30</div></div>
+ ${T.sel?'':`<div class="row"><div class="tabs"><button class="tab ${T.tab==='students'?'on':''}" data-t="students">حسب التلميذ</button><button class="tab ${T.tab==='stages'?'on':''}" data-t="stages">حسب المرحلة</button></div>
+ <input class="tin" id="tq" placeholder="ابحثي عن اسم…" value="${esc(T.q)}" style="flex:1 1 200px"><select class="tin" id="tf2"><option value="all">كل التلاميذ</option><option value="done">أكملوا اللعبة</option><option value="not">لم يُكملوا اللعبة</option></select></div>`}
+ ${body}
+ <div class="row">${T.url?`<a class="btn green" href="${esc(T.url)}" target="_blank" rel="noopener" style="font-size:20px;min-height:52px;text-decoration:none;display:inline-flex;align-items:center">📊 فتح جدول Google</a>`:''}<button class="btn soft" id="tCsv">⬇ تنزيل CSV</button><button class="btn soft" id="tCopy">نسخ الجدول</button><span class="muted sm" id="tInfo"></span><span style="flex:1"></span><button class="btn soft" id="tOut">خروج</button></div>
+ <div id="tExtra"></div>`;
+ bindBack();$('#tRef').onclick=loadRes;$('#tOut').onclick=()=>{T.ok=false;T.sel=null;show('home')};
+ if($('#tf2')){$('#tf2').value=T.filter;$('#tf2').onchange=e=>{T.filter=e.target.value;renderDash()};
+  $('#tq').oninput=e=>{T.q=e.target.value;clearTimeout(T.tm);T.tm=setTimeout(()=>{renderDash();const i=$('#tq');i.focus();i.setSelectionRange(i.value.length,i.value.length)},350)}}
+ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{T.tab=b.dataset.t;renderDash()});
+ document.querySelectorAll('.lnk[data-k]').forEach(b=>b.onclick=()=>{T.sel=R[+b.dataset.k];renderDash()});
+ if($('#selBack'))$('#selBack').onclick=()=>{T.sel=null;renderDash()};
+ $('#tCsv').onclick=exportCsv;$('#tCopy').onclick=copyTsv}
+function stageTable(rows){
+ if(!rows.length)return '<p class="tmsg">لا توجد نتائج تطابق البحث.</p>';
+ return `<div class="scroll"><table class="stack"><thead><tr><th>اسم التلميذ</th><th>المرحلة</th><th>الإجابات الصحيحة</th><th>الإجابات الخاطئة</th><th>النتيجة</th><th>النجوم</th><th>الحالة</th><th>تاريخ ووقت المشاركة</th></tr></thead><tbody>
+ ${rows.map(({r,s,v})=>`<tr><td>${esc(r.name)}</td><td>${s.emo} ${esc(s.name)}</td><td class="n">${v?Number(v.correct)||0:'—'}</td><td class="n">${v?Number(v.wrong)||0:'—'}</td><td class="n">${v?(Number(v.points)||0)+' / 10':'—'}</td><td class="n">${v&&v.done?'⭐'.repeat(Number(v.stars)||0):'—'}</td><td>${stStatus(v)}</td><td>${v?fmt(v.at):'—'}</td></tr>`).join('')}</tbody></table></div>`}
+function table2d(){const H=['اسم التلميذ','المرحلة','الإجابات الصحيحة','الإجابات الخاطئة','النتيجة من 10','النجوم','حالة المرحلة','المراحل المكتملة من 3','أكمل اللعبة','تاريخ ووقت المشاركة'];
+ const out=[H];T.rows.forEach(r=>{const ss=stageRows(r,false),dc=doneCount(r);
+  if(!ss.length)out.push([r.name,'لم يبدأ أي مرحلة','','','','','',dc,'لا',fmt(r.startedAt)]);
+  ss.forEach(({s,v})=>out.push([r.name,s.name,Number(v.correct)||0,Number(v.wrong)||0,Number(v.points)||0,Number(v.stars)||0,v.done?'أكمل المرحلة':'لم يُكمل',dc,dc===3?'نعم':'لا',fmt(v.at)]))});return out}
+function exportCsv(){const csv='﻿'+table2d().map(r=>r.map(c=>{let s=String(c);if(/^[=+\-@]/.test(s))s="'"+s;return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(',')).join('\r\n');
+ try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='qattoura-results.csv';document.body.appendChild(a);a.click();a.remove()}catch(e){}
+ $('#tInfo').textContent='إذا لم يبدأ التنزيل: اضغطي «فتح جدول Google» ← ملف ← تنزيل ← Microsoft Excel.'}
+async function copyTsv(){const t=table2d().map(r=>r.map(c=>String(c).replace(/\s+/g,' ')).join('\t')).join('\n');
+ try{await navigator.clipboard.writeText(t);$('#tInfo').textContent='تم النسخ ✓ الصقيه في Excel.'}catch(e){$('#tInfo').textContent='تعذّر النسخ هنا. افتحي جدول Google بدلاً من ذلك.'}}
 }
 </script>
 </body>
